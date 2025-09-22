@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Streaming</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    :root {
+      --pad: 12px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: #000;
+      color: #eee;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      height: 100dvh; /* lebih stabil di mobile dibanding 100vh */
+      font-family: system-ui, -apple-system, Arial, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .container {
+      position: relative;
+      width: 100%;
+      max-width: 600px;
+      text-align: center;
+    }
+    /* Stage membungkus video + tombol kiri/kanan */
+    .stage {
+      position: relative;
+      width: 100%;
+    }
+    video {
+      width: 100%;
+      height: auto;
+      display: block;
+      background: #000;
+      border-radius: 8px;
+    }
+    .navBtn {
+      position: absolute;
+      top: 50%;
+      transform: translateY(-50%);
+      background: rgba(0,0,0,0.5);
+      border: none;
+      color: #fff;
+      font-size: 20px;
+      padding: 12px 16px;
+      cursor: pointer;
+      border-radius: 999px;
+      z-index: 10;
+      transition: background .2s ease, opacity .2s ease;
+      opacity: .9;
+    }
+    .navBtn:hover { background: rgba(255,255,255,0.2); }
+    #prevBtn { left: 8px; }
+    #nextBtn { right: 8px; }
+
+    .episodeLabel {
+      margin-top: 10px;
+      font-size: 14px;
+      color: #ccc;
+    }
+    .episodeForm {
+      margin-top: 10px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .episodeForm input {
+      padding: 6px 8px;
+      width: 96px;
+      text-align: center;
+      border-radius: 6px;
+      border: 1px solid #333;
+      background: #111;
+      color: #eee;
+      outline: none;
+    }
+    .episodeForm button {
+      padding: 8px 12px;
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+      background: #444;
+      color: #fff;
+    }
+    .episodeForm button:hover { background: #666; }
+
+    /* Tombol Back fixed di layar, bukan di container */
+    .backBtn {
+      position: fixed;
+      top: calc(env(safe-area-inset-top, 0px) + var(--pad));
+      left: calc(env(safe-area-inset-left, 0px) + var(--pad));
+      padding: 8px 12px;
+      background: rgba(0,0,0,0.55);
+      color: #fff;
+      border: 1px solid #333;
+      border-radius: 999px;
+      cursor: pointer;
+      z-index: 9999;
+      backdrop-filter: blur(6px);
+    }
+    .backBtn:hover { background: rgba(255,255,255,0.18); }
+
+    /* Responsif kecil: perkecil padding tombol samping */
+    @media (max-width: 360px) {
+      .navBtn { padding: 10px 12px; font-size: 18px; }
+    }
+  </style>
+</head>
+<body>
+  <button class="backBtn" type="button" onclick="history.back()">⬅ Back</button>
+
+  <div class="container">
+    <div class="stage">
+      <video id="player" controls></video>
+      <button id="prevBtn" class="navBtn" type="button" aria-label="Previous episode">⟨</button>
+      <button id="nextBtn" class="navBtn" type="button" aria-label="Next episode">⟩</button>
+    </div>
+
+    <div id="episodeLabel" class="episodeLabel">Episode -</div>
+
+    <form id="episodeForm" class="episodeForm" onsubmit="return false;">
+      <input type="number" id="episodeInput" min="1" placeholder="No. Episode" />
+      <button id="goBtn" type="button">Go</button>
+    </form>
+  </div>
+
+  <script>
+    const baseUrl = "https://api-dramabox-servioe.vercel.app/api/link-stream";
+    const params = new URLSearchParams(window.location.search);
+    const bookId = params.get("bookId") || "41000121157"; // fallback
+    let currentIndex = 1;
+
+    // Ambil episode terakhir khusus untuk bookId ini
+    const saved = localStorage.getItem("lastEpisode_" + bookId);
+    if (saved) currentIndex = Math.max(1, parseInt(saved, 10) || 1);
+
+    async function loadEpisode(index, autoPlay = true) {
+      try {
+        const url = `${baseUrl}?bookId=${bookId}&index=${index}`;
+        const res = await fetch(url, { headers: { Accept: "application/json" } });
+
+        if (!res.ok) {
+          alert("Episode tidak ditemukan atau sudah habis.");
+          return false;
+        }
+
+        const data = await res.json();
+        if (data.status !== "success") {
+          alert("Tidak ada data episode.");
+          return false;
+        }
+
+        // Pilih kualitas default jika ada
+        const list = data.data?.videoPathList || [];
+        if (!list.length) {
+          alert("Link stream kosong.");
+          return false;
+        }
+        const best = list.find(v => v.isDefault === 1) || list[0];
+
+        const player = document.getElementById("player");
+        player.src = best.videoPath;
+        if (autoPlay) {
+          // play bisa diblokir autoplay policy, jadi bungkus try
+          try { await player.play(); } catch (_) {}
+        }
+
+        document.getElementById("episodeLabel").textContent =
+          `Episode ${index} (${best.quality || "—"}p)`;
+
+        currentIndex = index;
+        localStorage.setItem("lastEpisode_" + bookId, String(index));
+        return true;
+      } catch (e) {
+        console.error("Error load episode:", e);
+        alert("Gagal memuat episode.");
+        return false;
+      }
+    }
+
+    // Navigasi
+    document.getElementById("nextBtn").onclick = () => loadEpisode(currentIndex + 1);
+    document.getElementById("prevBtn").onclick = () => {
+      if (currentIndex > 1) loadEpisode(currentIndex - 1);
+      else alert("Ini sudah episode pertama.");
+    };
+
+    // Auto next saat selesai
+    document.getElementById("player").onended = () => loadEpisode(currentIndex + 1);
+
+    // Lompat ke episode tertentu
+    document.getElementById("goBtn").onclick = () => {
+      const val = parseInt(document.getElementById("episodeInput").value, 10);
+      if (Number.isFinite(val) && val > 0) loadEpisode(val);
+      else alert("Masukkan nomor episode yang valid.");
+    };
+
+    // Load awal
+    loadEpisode(currentIndex);
+  </script>
+</body>
+</html>
